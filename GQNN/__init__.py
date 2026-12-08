@@ -1,118 +1,85 @@
 """
-GQNN Package
-============
+GQNN — Quantum Machine Learning made simple
+===========================================
 
-The GQNN (Generalized Quantum Neural Networks) Python package, developed by GokulRaj S, 
-is designed to facilitate the creation of **hybrid machine learning models** that integrate 
-**Quantum Computing and Classical Machine Learning**. 
+GQNN (Generalized Quantum Neural Networks) builds quantum and hybrid quantum-classical
+machine-learning models on top of Qiskit, with a scikit-learn-style API.
 
-This package provides tools for **data preprocessing, model training, feature selection, 
-dimensionality reduction, and validation** across both **classical and quantum** paradigms. 
-Users can seamlessly train **classification** and **regression** models, leverage **Quantum 
-Neural Networks (QNNs)**, and apply feature selection techniques like **Recursive Feature 
-Elimination (RFE)** and **Principal Component Analysis (PCA)**.
+Quick start (3 steps)::
 
----
+    from GQNN import QuantumModel
 
-Package Metadata:
------------------
-- **Author:** GokulRaj S  
-- **Version:** 1.6.0  
-- **License:** MIT  
-- **Maintainer:** GokulRaj S  
-- **Email:** gokulsenthil0906@gmail.com  
-- **Status:** Development  
-- **Description:** A Python package for Quantum and Classical Machine Learning models.  
-- **Keywords:** Quantum Neural Networks, Quantum Computing, Machine Learning, Deep Learning, Neural Networks.  
+    model = QuantumModel()                    # 1. create (task + algorithm chosen for you)
+    model.fit(X_train, y_train)               # 2. train
+    print(model.evaluate(X_test, y_test))     # 3. evaluate, then model.predict(...) / model.save(...)
 
-Project URLs:
--------------
-- **Homepage:** [GQNN Homepage](https://www.gokulraj.tech/GQNN)  
-- **GitHub Repository:** [GitHub](https://github.com/gokulraj0906/GQNN)  
-- **Documentation:** [GQNN Docs](https://www.gokulraj.tech/GQNN/docs)  
-- **Bug Reports:** [Report Issues](https://www.gokulraj.tech/GQNN/report)  
-- **Funding:** [Support the Project](https://www.gokulraj.tech/GQNN/support)  
-- **Tutorials:** [GQNN Tutorials](https://www.gokulraj.tech/GQNN/tutorials)  
+Straight from a CSV file::
 
----
+    from GQNN import train_from_csv
+    model, metrics = train_from_csv("data.csv", target="label")
 
-Main Features:
---------------
-✅ **Quantum Neural Networks (QNNs)** for hybrid quantum-classical learning.  
-✅ **Classical Machine Learning models** for classification and regression tasks.  
-✅ **Feature selection** using Recursive Feature Elimination (RFE).  
-✅ **Dimensionality reduction** with Principal Component Analysis (PCA).  
-✅ **Dataset loading & preprocessing** utilities.  
-✅ **Model evaluation & validation** tools.  
-✅ **Seamless model saving & loading** functionalities.  
+Building blocks, for full control:
 
----
+    GQNN.models          QSVC_CPU, QSVR_CPU, VariationalQuantumClassifier_CPU,
+                         QuantumClassifier_SamplerQNN_CPU, QuantumClassifier_EstimatorQNN_CPU,
+                         QuantumRegressor_VQR_CPU, QuantumRegressor_EstimatorQNN_CPU,
+                         QuantumNeuralNetwork_Basic_CPU (+ layers), DataSplitter
+    GQNN.data            dataset.Data_Read (read/clean/encode/scale), pca.PCA, rfe.FeatureSelector
+    GQNN.validation      evaluate_model, Validation
 
-Example Usage:
---------------
-```python
-# Import necessary modules
-from GQNN.data import dataset
-from GQNN.models import classification_model, regression_model, data_split
-from GQNN.models import save_models
-from GQNN.validation import validation
-from GQNN.data import rfe, pca
+Submodules are imported lazily, so ``import GQNN`` is fast and only loads Qiskit/PyTorch
+when a model is actually used.
 
-# Load the dataset
-data = dataset.Data_Read.Read_csv('path/to/dataset.csv')
+Documentation: https://www.gokulraj.tech/GQNN/docs
+"""
 
-# Split the dataset into training and testing sets
-splitter = data_split.DataSplitter(data, test_size=0.25, shuffle=True, random_state=42)
-x_train, x_test, y_train, y_test = splitter.split()
-
-# Train a Classification Model
-classifier = classification_model.ClassificationModel()
-classifier.fit(x_train, y_train)
-
-# Train a Regression Model
-regressor = regression_model.RegressionModel(#pass required parameters)
-regressor.fit(x_train, y_train)
-
-# Save the trained model
-save_models.save_model(classifier, 'path/to/save/classifier.pkl')
-
-# Validate the trained model
-validation.validate_model(classifier, x_test, y_test)
-
-# Perform Recursive Feature Elimination (RFE) for feature selection
-rfe_selector = rfe.FeatureSelector(estimator=classifier, task="classification", step=1, cv=5)
-rfe_selector.fit(x_train, y_train)
-
-# Perform Principal Component Analysis (PCA) for dimensionality reduction
-pca_transformer = pca.PCA(n_components=5)
-x_train_transformed = pca_transformer.fit_transform(x_train)
-
-
-For more details, visit the official documentation https://www.gokulraj.tech/GQNN/docs """
-
-from GQNN.data import dataset
-from GQNN.models import classification_model
-from GQNN.models import data_split
-from GQNN.models import regression_model
-from GQNN.models import qsvm
-from GQNN.models import qnn
-from GQNN.validation import validation
-from GQNN.data import rfe
-from GQNN.data import pca
-
-__all__ = ["dataset","classification_model","data_split","rfe","pca","validation","regression_model","qsvm","qnn"]
+import importlib
 
 __author__ = "GokulRaj S"
-__version__ = "1.6.0"
-__license__ = "MIT"
+__version__ = "1.7.0"
+__license__ = "GPL-3.0"
 __maintainer__ = "GokulRaj S"
 __email__ = "gokulsenthil0906@gmail.com"
-__status__ = "Development"
-__description__ = "A Python package for Quantum Neural Networks"
+__status__ = "Beta"
+__description__ = "Quantum machine learning models (QNN, VQC, QSVM) with a simple scikit-learn-style API"
 __keywords__ = "Quantum Neural Networks, Quantum Computing, Machine Learning, Neural Networks"
 __url__ = "https://www.gokulraj.tech/GQNN"
-__github_url__ = "https://github.com/gokulraj0906/gqnn"
-__documentation_url__ = "https://www.gokulraj.tech/gqnn_docs"
+__github_url__ = "https://github.com/gokulraj0906/GQNN"
+__documentation_url__ = "https://www.gokulraj.tech/GQNN/docs"
 __bug_report_url__ = "https://www.gokulraj.tech/GQNN/report"
 __funding_url__ = "https://www.gokulraj.tech/GQNN/support"
 __tutorial_url__ = "https://www.gokulraj.tech/GQNN/tutorials"
+
+# name -> (module, attribute or None for the module itself)
+_LAZY = {
+    "QuantumModel": ("GQNN.quantum_model", "QuantumModel"),
+    "train_from_csv": ("GQNN.quantum_model", "train_from_csv"),
+    "evaluate_model": ("GQNN.validation.validation", "evaluate_model"),
+    "models": ("GQNN.models", None),
+    "data": ("GQNN.data", None),
+    "dataset": ("GQNN.data.dataset", None),
+    "pca": ("GQNN.data.pca", None),
+    "rfe": ("GQNN.data.rfe", None),
+    "validation": ("GQNN.validation.validation", None),
+    "classification_model": ("GQNN.models.classification_model", None),
+    "regression_model": ("GQNN.models.regression_model", None),
+    "data_split": ("GQNN.models.data_split", None),
+    "qsvm": ("GQNN.models.qsvm", None),
+    "qnn": ("GQNN.models.qnn", None),
+}
+
+__all__ = list(_LAZY)
+
+
+def __getattr__(name):
+    if name in _LAZY:
+        module_name, attr = _LAZY[name]
+        module = importlib.import_module(module_name)
+        value = module if attr is None else getattr(module, attr)
+        globals()[name] = value
+        return value
+    raise AttributeError(f"module 'GQNN' has no attribute '{name}'")
+
+
+def __dir__():
+    return sorted(list(globals()) + __all__)

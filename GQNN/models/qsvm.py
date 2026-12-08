@@ -1,549 +1,229 @@
 """
 Quantum Support Vector Machine (QSVM) Models
+============================================
 
-This module provides implementations of QSVM for both classification and regression
-tasks using Qiskit and Qiskit Machine Learning.
+A quantum feature map (ZZFeatureMap) turns each sample into a quantum state; the
+overlap between states is used as the kernel of a classical SVM. QSVMs train in
+one step (no iterative optimizer), which makes them the most predictable quantum
+models in GQNN and a good first choice. Kernel cost grows with n_samples², so keep
+training sets to a few hundred samples.
 
 Classes:
-    - QSVC_CPU: Quantum Support Vector Classifier
+    - QSVC_CPU: Quantum Support Vector Classifier (binary or multi-class)
     - QSVR_CPU: Quantum Support Vector Regressor
 """
 
+import time
+
 import numpy as np
-import matplotlib.pyplot as plt
-from tqdm import tqdm
-import pickle
-import warnings
-warnings.filterwarnings("ignore", category=UserWarning)
+
+from GQNN.models._base import (
+    PersistableModel,
+    check_n_features,
+    check_same_length,
+    draw_circuit,
+    load_object,
+    load_payload,
+    save_object,
+    to_1d_array,
+    to_2d_array,
+    zz_feature_map,
+)
 
 
-class QSVC_CPU:
+def _build_kernel(num_qubits: int, feature_map_reps: int, seed: int):
+    try:
+        from qiskit_machine_learning.kernels import FidelityStatevectorKernel
+        from qiskit_machine_learning.utils import algorithm_globals
+    except ImportError as e:
+        raise ImportError(f"Required package not found: {e}. Run: pip install --upgrade GQNN") from e
+
+    if num_qubits <= 0:
+        raise ValueError("num_qubits must be positive")
+    if feature_map_reps <= 0:
+        raise ValueError("feature_map_reps must be positive")
+
+    algorithm_globals.random_seed = seed
+    feature_map = zz_feature_map(num_qubits, reps=feature_map_reps, entanglement="linear")
+    # Exact statevector fidelities: deterministic predictions (a shot-based kernel gives
+    # slightly different answers on every call) and much faster on a simulator.
+    kernel = FidelityStatevectorKernel(feature_map=feature_map)
+    return feature_map, kernel
+
+
+class _QSVMBase(PersistableModel):
+    _estimator_attr = ""
+    _title = ""
+
+    def _estimator(self):
+        return getattr(self, self._estimator_attr)
+
+    def _prepare_y(self, y):
+        return y
+
+    def fit(self, X, y, verbose: bool = True):
+        """
+        Train the model (computes the quantum kernel matrix, then fits the SVM).
+
+        Args:
+            X: Features, shape (n_samples, num_qubits).
+            y: Targets.
+            verbose: Print progress information.
+
+        Returns:
+            self
+        """
+        X = to_2d_array(X)
+        y = self._prepare_y(to_1d_array(y))
+        check_same_length(X, y)
+        check_n_features(X, self.num_qubits, "num_qubits")
+        if verbose:
+            print(f"Training {self._title} on {len(X)} samples with {self.num_qubits} qubits "
+                  f"(computing a {len(X)}x{len(X)} quantum kernel)...")
+        start = time.time()
+        self._estimator().fit(X, y)
+        self.training_time = time.time() - start
+        self._is_fitted = True
+        if verbose:
+            print(f"Training completed in {self.training_time:.2f} seconds")
+        return self
+
+    def _check_trained(self):
+        if not getattr(self, "_is_fitted", False):
+            raise RuntimeError("Model must be trained before use. Call fit() first.")
+
+    def predict(self, X) -> np.ndarray:
+        self._check_trained()
+        X = to_2d_array(X)
+        check_n_features(X, self.num_qubits, "num_qubits")
+        return self._estimator().predict(X)
+
+    def save_model(self, file_path: str):
+        self._check_trained()
+        save_object(self, file_path)
+        print(f"Model saved to {file_path}")
+
+    def print_model(self, file_name: str):
+        path = draw_circuit(self.feature_map, file_name, f"{self._title} feature map (ZZFeatureMap)")
+        print(f"Circuit diagram saved as {path}")
+        print(f"Qubits: {self.num_qubits} | Feature map reps: {self.feature_map_reps}"
+              + (f" | Training time: {self.training_time:.2f}s" if self.training_time else ""))
+        return path
+
+
+class QSVC_CPU(_QSVMBase):
     """
-    Quantum Support Vector Classifier using quantum kernel methods.
-    
-    This classifier uses a quantum feature map to compute kernel matrices,
-    which are then used in a classical SVM for classification tasks.
-    
-    Attributes:
-        num_qubits (int): Number of qubits in the quantum circuit
-        feature_map: Quantum circuit for encoding classical data
-        quantum_kernel: Quantum kernel for computing similarities
-        qsvc: Quantum Support Vector Classifier instance
-        training_time (float): Time taken for training
+    Quantum Support Vector Classifier.
+
+    Args:
+        num_qubits: Number of qubits; must equal the number of input features.
+        feature_map_reps: Repetitions of the ZZFeatureMap.
+        C: SVM regularisation strength.
+        seed: Random seed.
     """
-    
-    def __init__(self, num_qubits: int, feature_map_reps: int = 2):
-        """
-        Initialize the Quantum Support Vector Classifier.
-        
-        Args:
-            num_qubits (int): Number of qubits (must match number of features)
-            feature_map_reps (int, optional): Repetitions in feature map. Defaults to 2.
-            
-        Raises:
-            ImportError: If required Qiskit packages are not installed
-            ValueError: If input parameters are invalid
-        """
-        try:
-            from qiskit_machine_learning.algorithms import QSVC
-            from qiskit_machine_learning.kernels import FidelityQuantumKernel
-            from qiskit.circuit.library import ZZFeatureMap
-            from qiskit_machine_learning.state_fidelities import ComputeUncompute
-            from qiskit.primitives import StatevectorSampler  # FIXED: Use StatevectorSampler
-            from qiskit_machine_learning.utils import algorithm_globals
-        except ImportError as e:
-            raise ImportError(
-                f"Required package not found: {e}. "
-                "Please install qiskit-machine-learning and qiskit-algorithms."
-            )
-        
-        if num_qubits <= 0:
-            raise ValueError("num_qubits must be positive")
-        if feature_map_reps <= 0:
-            raise ValueError("feature_map_reps must be positive")
-        
-        try:
-            # Set random seed for reproducibility
-            algorithm_globals.random_seed = 42
-            
-            self.num_qubits = num_qubits
-            self.feature_map_reps = feature_map_reps
-            self.training_time = 0
-            
-            # Create quantum feature map (ZZFeatureMap for better entanglement)
-            self.feature_map = ZZFeatureMap(
-                feature_dimension=num_qubits,
-                reps=feature_map_reps,
-                entanglement='linear'
-            )
-            
-            # Create quantum kernel with proper fidelity
-            sampler = StatevectorSampler()  # FIXED: Instantiate StatevectorSampler
-            fidelity = ComputeUncompute(sampler=sampler)
-            self.quantum_kernel = FidelityQuantumKernel(
-                feature_map=self.feature_map,
-                fidelity=fidelity
-            )
-            
-            # Create QSVC instance
-            self.qsvc = QSVC(quantum_kernel=self.quantum_kernel)
-            
-        except Exception as e:
-            raise RuntimeError(f"Failed to initialize QSVC: {e}")
-    
-    def fit(self, X: np.ndarray, y: np.ndarray, verbose: bool = True):
-        """
-        Train the quantum support vector classifier.
-        
-        Args:
-            X (np.ndarray): Training features of shape (n_samples, n_features)
-            y (np.ndarray): Target labels of shape (n_samples,)
-            verbose (bool, optional): Whether to display progress. Defaults to True.
-            
-        Returns:
-            self: Fitted classifier instance
-        """
-        try:
-            if X.ndim != 2:
-                raise ValueError("X must be a 2D array")
-            if X.shape[1] != self.num_qubits:
-                raise ValueError(
-                    f"Number of features ({X.shape[1]}) must match "
-                    f"number of qubits ({self.num_qubits})"
-                )
-            if len(X) != len(y):
-                raise ValueError("X and y must have same number of samples")
-            
-            if verbose:
-                print(f"Training QSVC with {len(X)} samples...")
-                print(f"Features: {X.shape[1]}, Qubits: {self.num_qubits}")
-                print(f"Classes: {np.unique(y)}")
-                print("Note: Computing quantum kernel matrix...\n")
-            
-            import time
-            start_time = time.time()
-            
-            # Fit the classifier
-            if verbose:
-                with tqdm(total=1, desc="Training", unit="step") as pbar:
-                    self.qsvc.fit(X, y)
-                    pbar.update(1)
-            else:
-                self.qsvc.fit(X, y)
-            
-            self.training_time = time.time() - start_time
-            
-            if verbose:
-                print(f"\n✓ Training completed in {self.training_time:.2f} seconds")
-            
-            return self
-            
-        except Exception as e:
-            raise RuntimeError(f"Training failed: {e}")
-    
-    def predict(self, X: np.ndarray) -> np.ndarray:
-        """
-        Predict class labels for samples.
-        
-        Args:
-            X (np.ndarray): Input features of shape (n_samples, n_features)
-            
-        Returns:
-            np.ndarray: Predicted class labels
-        """
-        try:
-            if X.ndim != 2:
-                raise ValueError("X must be a 2D array")
-            if X.shape[1] != self.num_qubits:
-                raise ValueError(
-                    f"Number of features ({X.shape[1]}) must match "
-                    f"number of qubits ({self.num_qubits})"
-                )
-            
-            predictions = self.qsvc.predict(X)
-            return predictions
-            
-        except Exception as e:
-            raise RuntimeError(f"Prediction failed: {e}")
-    
-    def score(self, X: np.ndarray, y: np.ndarray) -> float:
-        """
-        Return the mean accuracy on the given test data and labels.
-        
-        Args:
-            X (np.ndarray): Test features of shape (n_samples, n_features)
-            y (np.ndarray): True labels of shape (n_samples,)
-            
-        Returns:
-            float: Mean accuracy score
-        """
-        try:
-            if X.ndim != 2:
-                raise ValueError("X must be a 2D array")
-            if len(X) != len(y):
-                raise ValueError("X and y must have same number of samples")
-            
-            accuracy = self.qsvc.score(X, y)
-            return accuracy
-            
-        except Exception as e:
-            raise RuntimeError(f"Evaluation failed: {e}")
-    
+
+    _estimator_attr = "qsvc"
+    _title = "QSVC"
+
+    def __init__(self, num_qubits: int, feature_map_reps: int = 2, C: float = 1.0, seed: int = 42):
+        from qiskit_machine_learning.algorithms import QSVC
+
+        self.num_qubits = num_qubits
+        self.feature_map_reps = feature_map_reps
+        self.C = C
+        self.seed = seed
+        self.training_time = 0.0
+        self._is_fitted = False
+        self.feature_map, self.quantum_kernel = _build_kernel(num_qubits, feature_map_reps, seed)
+        self.qsvc = QSVC(quantum_kernel=self.quantum_kernel, C=C)
+
+    def score(self, X, y) -> float:
+        """Mean accuracy on (X, y)."""
+        y = to_1d_array(y)
+        predictions = self.predict(X)
+        check_same_length(predictions, y)
+        return float(np.mean(predictions == y))
+
     def save_model(self, file_path: str = "qsvc_model.pkl"):
-        """
-        Save the trained model to disk.
-        
-        Args:
-            file_path (str, optional): Path to save the model.
-        """
-        try:
-            model_data = {
-                'num_qubits': self.num_qubits,
-                'feature_map_reps': self.feature_map_reps,
-                'training_time': self.training_time,
-                'qsvc': self.qsvc
-            }
-            
-            with open(file_path, 'wb') as f:
-                pickle.dump(model_data, f)
-            
-            print(f"✓ Model saved to {file_path}")
-            
-        except Exception as e:
-            raise RuntimeError(f"Failed to save model: {e}")
-    
+        super().save_model(file_path)
+
     @classmethod
     def load_model(cls, file_path: str = "qsvc_model.pkl"):
-        """
-        Load a trained model from disk.
-        
-        Args:
-            file_path (str, optional): Path to the saved model.
-            
-        Returns:
-            QSVC_CPU: Loaded model instance
-        """
-        try:
-            with open(file_path, 'rb') as f:
-                model_data = pickle.load(f)
-            
-            model_instance = cls(
-                num_qubits=model_data['num_qubits'],
-                feature_map_reps=model_data['feature_map_reps']
-            )
-            
-            model_instance.qsvc = model_data['qsvc']
-            model_instance.training_time = model_data.get('training_time', 0)
-            
-            print(f"✓ Model loaded from {file_path}")
-            return model_instance
-            
-        except FileNotFoundError:
-            raise FileNotFoundError(f"Model file not found: {file_path}")
-        except Exception as e:
-            raise RuntimeError(f"Failed to load model: {e}")
-    
+        model = load_object(file_path, cls)
+        if model is None:  # legacy (<= 1.6) file
+            data = load_payload(file_path)
+            model = cls(num_qubits=data["num_qubits"], feature_map_reps=data["feature_map_reps"])
+            model.qsvc = data["qsvc"]
+            model.training_time = data.get("training_time", 0.0)
+            model._is_fitted = True
+        print(f"Model loaded from {file_path}")
+        return model
+
     def print_model(self, file_name: str = "qsvc_feature_map.png"):
-        """
-        Display and save the quantum feature map circuit.
-        
-        Args:
-            file_name (str, optional): Filename to save the circuit diagram.
-        """
-        try:
-            import matplotlib
-            matplotlib.use("Agg")
-            
-            fig, ax = plt.subplots(figsize=(14, 8), dpi=300)
-            self.feature_map.decompose().draw(output='mpl', ax=ax, style='iqp')
-            plt.title("QSVC Feature Map (ZZFeatureMap)", fontsize=14, fontweight='bold')
-            plt.tight_layout()
-            plt.savefig(file_name, dpi=300, bbox_inches='tight')
-            plt.close()
-            print(f"✓ Circuit diagram saved as {file_name}")
-            
-            print(f"\n{'='*60}")
-            print(f"Quantum SVC Information")
-            print(f"{'='*60}")
-            print(f"Number of qubits: {self.num_qubits}")
-            print(f"Feature map depth: {self.feature_map.depth()}")
-            print(f"Feature map parameters: {self.feature_map.num_parameters}")
-            print(f"Feature map reps: {self.feature_map_reps}")
-            if self.training_time > 0:
-                print(f"Training time: {self.training_time:.2f} seconds")
-            print(f"{'='*60}")
-            
-        except Exception as e:
-            print(f"⚠ Error displaying circuit: {e}")
+        return super().print_model(file_name)
 
 
-class QSVR_CPU:
+class QSVR_CPU(_QSVMBase):
     """
-    Quantum Support Vector Regressor using quantum kernel methods.
-    
-    This regressor uses a quantum feature map to compute kernel matrices,
-    which are then used in a classical SVR for regression tasks.
-    
-    Attributes:
-        num_qubits (int): Number of qubits in the quantum circuit
-        feature_map: Quantum circuit for encoding classical data
-        quantum_kernel: Quantum kernel for computing similarities
-        qsvr: Quantum Support Vector Regressor instance
-        training_time (float): Time taken for training
-    """
-    
-    def __init__(self, num_qubits: int, feature_map_reps: int = 2, epsilon: float = 0.1):
-        """
-        Initialize the Quantum Support Vector Regressor.
-        
-        Args:
-            num_qubits (int): Number of qubits (must match number of features)
-            feature_map_reps (int, optional): Repetitions in feature map. Defaults to 2.
-            epsilon (float, optional): Epsilon in epsilon-SVR model. Defaults to 0.1.
-            
-        Raises:
-            ImportError: If required Qiskit packages are not installed
-            ValueError: If input parameters are invalid
-        """
-        try:
-            from qiskit_machine_learning.algorithms import QSVR
-            from qiskit_machine_learning.kernels import FidelityQuantumKernel
-            from qiskit.circuit.library import ZZFeatureMap
-            from qiskit_machine_learning.state_fidelities import ComputeUncompute
-            from qiskit.primitives import StatevectorSampler  # FIXED: Use StatevectorSampler
-            from qiskit_machine_learning.utils import algorithm_globals
-        except ImportError as e:
-            raise ImportError(
-                f"Required package not found: {e}. "
-                "Please install qiskit-machine-learning and qiskit-algorithms."
-            )
-        
-        if num_qubits <= 0:
-            raise ValueError("num_qubits must be positive")
-        if feature_map_reps <= 0:
-            raise ValueError("feature_map_reps must be positive")
-        if epsilon <= 0:
-            raise ValueError("epsilon must be positive")
-        
-        try:
-            # Set random seed for reproducibility
-            algorithm_globals.random_seed = 42
-            
-            self.num_qubits = num_qubits
-            self.feature_map_reps = feature_map_reps
-            self.epsilon = epsilon
-            self.training_time = 0
-            
-            # Create quantum feature map
-            self.feature_map = ZZFeatureMap(
-                feature_dimension=num_qubits,
-                reps=feature_map_reps,
-                entanglement='linear'
-            )
-            
-            # Create quantum kernel with proper fidelity
-            sampler = StatevectorSampler()  # FIXED: Instantiate StatevectorSampler
-            fidelity = ComputeUncompute(sampler=sampler)  # FIXED: Create ComputeUncompute fidelity
-            self.quantum_kernel = FidelityQuantumKernel(
-                feature_map=self.feature_map,
-                fidelity=fidelity  # FIXED: Pass fidelity, not sampler
-            )
-            
-            # Create QSVR instance
-            self.qsvr = QSVR(quantum_kernel=self.quantum_kernel, epsilon=epsilon)
-            
-        except Exception as e:
-            raise RuntimeError(f"Failed to initialize QSVR: {e}")
+    Quantum Support Vector Regressor.
 
-    
-    def fit(self, X: np.ndarray, y: np.ndarray, verbose: bool = True):
-        """
-        Train the quantum support vector regressor.
-        
-        Args:
-            X (np.ndarray): Training features of shape (n_samples, n_features)
-            y (np.ndarray): Target values of shape (n_samples,)
-            verbose (bool, optional): Whether to display progress. Defaults to True.
-            
-        Returns:
-            self: Fitted regressor instance
-        """
-        try:
-            if X.ndim != 2:
-                raise ValueError("X must be a 2D array")
-            if X.shape[1] != self.num_qubits:
-                raise ValueError(
-                    f"Number of features ({X.shape[1]}) must match "
-                    f"number of qubits ({self.num_qubits})"
-                )
-            if len(X) != len(y):
-                raise ValueError("X and y must have same number of samples")
-            
-            # Flatten y if needed
-            y = np.array(y).flatten()
-            
-            if verbose:
-                print(f"Training QSVR with {len(X)} samples...")
-                print(f"Features: {X.shape[1]}, Qubits: {self.num_qubits}")
-                print(f"Epsilon: {self.epsilon}")
-                print("Note: Computing quantum kernel matrix...\n")
-            
-            import time
-            start_time = time.time()
-            
-            # Fit the regressor
-            if verbose:
-                with tqdm(total=1, desc="Training", unit="step") as pbar:
-                    self.qsvr.fit(X, y)
-                    pbar.update(1)
-            else:
-                self.qsvr.fit(X, y)
-            
-            self.training_time = time.time() - start_time
-            
-            if verbose:
-                print(f"\n✓ Training completed in {self.training_time:.2f} seconds")
-            
-            return self
-            
-        except Exception as e:
-            raise RuntimeError(f"Training failed: {e}")
-    
-    def predict(self, X: np.ndarray) -> np.ndarray:
-        """
-        Predict target values for samples.
-        
-        Args:
-            X (np.ndarray): Input features of shape (n_samples, n_features)
-            
-        Returns:
-            np.ndarray: Predicted target values
-        """
-        try:
-            if X.ndim != 2:
-                raise ValueError("X must be a 2D array")
-            if X.shape[1] != self.num_qubits:
-                raise ValueError(
-                    f"Number of features ({X.shape[1]}) must match "
-                    f"number of qubits ({self.num_qubits})"
-                )
-            
-            predictions = self.qsvr.predict(X)
-            return predictions
-            
-        except Exception as e:
-            raise RuntimeError(f"Prediction failed: {e}")
-    
-    def score(self, X: np.ndarray, y: np.ndarray) -> float:
-        """
-        Return the coefficient of determination R² of the prediction.
-        
-        Args:
-            X (np.ndarray): Test features of shape (n_samples, n_features)
-            y (np.ndarray): True target values of shape (n_samples,)
-            
-        Returns:
-            float: R² score
-        """
-        try:
-            if X.ndim != 2:
-                raise ValueError("X must be a 2D array")
-            if len(X) != len(y):
-                raise ValueError("X and y must have same number of samples")
-            
-            y = np.array(y).flatten()
-            r2_score = self.qsvr.score(X, y)
-            return r2_score
-            
-        except Exception as e:
-            raise RuntimeError(f"Evaluation failed: {e}")
-    
+    Args:
+        num_qubits: Number of qubits; must equal the number of input features.
+        feature_map_reps: Repetitions of the ZZFeatureMap.
+        epsilon: Width of the epsilon-insensitive tube.
+        C: SVM regularisation strength.
+        seed: Random seed.
+    """
+
+    _estimator_attr = "qsvr"
+    _title = "QSVR"
+
+    def __init__(self, num_qubits: int, feature_map_reps: int = 2, epsilon: float = 0.1,
+                 C: float = 1.0, seed: int = 42):
+        from qiskit_machine_learning.algorithms import QSVR
+
+        if epsilon < 0:
+            raise ValueError("epsilon must be non-negative")
+        self.num_qubits = num_qubits
+        self.feature_map_reps = feature_map_reps
+        self.epsilon = epsilon
+        self.C = C
+        self.seed = seed
+        self.training_time = 0.0
+        self._is_fitted = False
+        self.feature_map, self.quantum_kernel = _build_kernel(num_qubits, feature_map_reps, seed)
+        self.qsvr = QSVR(quantum_kernel=self.quantum_kernel, epsilon=epsilon, C=C)
+
+    def _prepare_y(self, y):
+        return y.astype(float)
+
+    def predict(self, X) -> np.ndarray:
+        return np.asarray(super().predict(X)).ravel()
+
+    def score(self, X, y) -> float:
+        """Coefficient of determination R² on (X, y)."""
+        from sklearn.metrics import r2_score
+
+        y = to_1d_array(y).astype(float)
+        predictions = self.predict(X)
+        check_same_length(predictions, y)
+        return float(r2_score(y, predictions))
+
     def save_model(self, file_path: str = "qsvr_model.pkl"):
-        """
-        Save the trained model to disk.
-        
-        Args:
-            file_path (str, optional): Path to save the model.
-        """
-        try:
-            model_data = {
-                'num_qubits': self.num_qubits,
-                'feature_map_reps': self.feature_map_reps,
-                'epsilon': self.epsilon,
-                'training_time': self.training_time,
-                'qsvr': self.qsvr
-            }
-            
-            with open(file_path, 'wb') as f:
-                pickle.dump(model_data, f)
-            
-            print(f"✓ Model saved to {file_path}")
-            
-        except Exception as e:
-            raise RuntimeError(f"Failed to save model: {e}")
-    
+        super().save_model(file_path)
+
     @classmethod
     def load_model(cls, file_path: str = "qsvr_model.pkl"):
-        """
-        Load a trained model from disk.
-        
-        Args:
-            file_path (str, optional): Path to the saved model.
-            
-        Returns:
-            QSVR_CPU: Loaded model instance
-        """
-        try:
-            with open(file_path, 'rb') as f:
-                model_data = pickle.load(f)
-            
-            model_instance = cls(
-                num_qubits=model_data['num_qubits'],
-                feature_map_reps=model_data['feature_map_reps'],
-                epsilon=model_data['epsilon']
-            )
-            
-            model_instance.qsvr = model_data['qsvr']
-            model_instance.training_time = model_data.get('training_time', 0)
-            
-            print(f"✓ Model loaded from {file_path}")
-            return model_instance
-            
-        except FileNotFoundError:
-            raise FileNotFoundError(f"Model file not found: {file_path}")
-        except Exception as e:
-            raise RuntimeError(f"Failed to load model: {e}")
-    
+        model = load_object(file_path, cls)
+        if model is None:  # legacy (<= 1.6) file
+            data = load_payload(file_path)
+            model = cls(num_qubits=data["num_qubits"], feature_map_reps=data["feature_map_reps"],
+                        epsilon=data["epsilon"])
+            model.qsvr = data["qsvr"]
+            model.training_time = data.get("training_time", 0.0)
+            model._is_fitted = True
+        print(f"Model loaded from {file_path}")
+        return model
+
     def print_model(self, file_name: str = "qsvr_feature_map.png"):
-        """
-        Display and save the quantum feature map circuit.
-        
-        Args:
-            file_name (str, optional): Filename to save the circuit diagram.
-        """
-        try:
-            import matplotlib
-            matplotlib.use("Agg")
-            
-            fig, ax = plt.subplots(figsize=(14, 8), dpi=300)
-            self.feature_map.decompose().draw(output='mpl', ax=ax, style='iqp')
-            plt.title("QSVR Feature Map (ZZFeatureMap)", fontsize=14, fontweight='bold')
-            plt.tight_layout()
-            plt.savefig(file_name, dpi=300, bbox_inches='tight')
-            plt.close()
-            print(f"✓ Circuit diagram saved as {file_name}")
-            
-            print(f"\n{'='*60}")
-            print(f"Quantum SVR Information")
-            print(f"{'='*60}")
-            print(f"Number of qubits: {self.num_qubits}")
-            print(f"Feature map depth: {self.feature_map.depth()}")
-            print(f"Feature map parameters: {self.feature_map.num_parameters}")
-            print(f"Feature map reps: {self.feature_map_reps}")
-            print(f"Epsilon: {self.epsilon}")
-            if self.training_time > 0:
-                print(f"Training time: {self.training_time:.2f} seconds")
-            print(f"{'='*60}")
-            
-        except Exception as e:
-            print(f"⚠ Error displaying circuit: {e}")
+        return super().print_model(file_name)

@@ -1,67 +1,69 @@
+from typing import Optional
+
+import numpy as np
+import pandas as pd
+
+
 class DataSplitter:
-    def __init__(self, X, y, train_size: float = 0.8, shuffle: bool = True, random_state: int | None = None):
-        """
-        Initialize the data splitter with parameters for splitting data into training and testing sets.
+    """
+    Split features and targets into training and test sets.
 
-        Args:
-            X (DataFrame or array-like): Features dataframe.
-            y (DataFrame, Series, or array-like): Targets dataframe.
-            train_size (float, optional): Proportion of total samples allocated to training. Defaults to 0.8.
-            shuffle (bool, optional): Whether to shuffle the indices before splitting. Defaults to True.
-            random_state (int, optional): Seed for shuffling, ensuring reproducibility. Defaults to None.
-        """
-        import sys
-        import numpy as np
+    Example::
 
-        if sys.platform.startswith("linux"):
-            import fireducks.pandas as pd  
-        else:
-            import pandas as pd
+        X_train, X_test, y_train, y_test = DataSplitter(X, y, train_size=0.8, random_state=42).split()
 
-        if not isinstance(train_size, (int, float)) or not (0 <= train_size <= 1):
-            raise ValueError("train_size must be a float between 0 and 1.")
+    Args:
+        X: Features (DataFrame or array-like).
+        y: Targets (Series, DataFrame or array-like).
+        train_size: Fraction of samples used for training, strictly between 0 and 1.
+        shuffle: Shuffle before splitting.
+        random_state: Seed for reproducible shuffling.
+        stratify: Keep the class balance of ``y`` in both sets (classification only).
+    """
+
+    def __init__(self, X, y, train_size: float = 0.8, shuffle: bool = True,
+                 random_state: Optional[int] = None, stratify: bool = False):
+        if isinstance(train_size, bool) or not isinstance(train_size, (int, float)) or not 0 < train_size < 1:
+            raise ValueError("train_size must be a float strictly between 0 and 1 (e.g. 0.8).")
         if not isinstance(shuffle, bool):
             raise ValueError("shuffle must be a boolean.")
 
         if not isinstance(X, pd.DataFrame):
-            X = pd.DataFrame(X)
+            X = pd.DataFrame(np.asarray(X))
         if isinstance(y, pd.Series):
-            y = y.to_frame(name="Target")
+            y = y.to_frame(name=y.name if y.name is not None else "Target")
         elif not isinstance(y, pd.DataFrame):
-            y = pd.DataFrame(y)
-
+            y = pd.DataFrame(np.asarray(y))
         if len(X) != len(y):
-            raise ValueError("X and y must have the same number of samples.")
+            raise ValueError(f"X and y must have the same number of samples ({len(X)} != {len(y)}).")
+        if len(X) < 2:
+            raise ValueError("Need at least 2 samples to split.")
 
         self.X = X
         self.y = y
         self.train_size = train_size
         self.shuffle = shuffle
         self.random_state = random_state
-        self.n_samples = len(self.X)
+        self.stratify = stratify
+        self.n_samples = len(X)
 
     def split(self):
         """
-        Split the data into training and testing sets according to the given parameters.
-
         Returns:
-            tuple: (X_train, X_test, y_train, y_test) where each variable is a DataFrame.
+            tuple: (X_train, X_test, y_train, y_test) as DataFrames.
         """
-        import numpy as np
+        if self.stratify:
+            from sklearn.model_selection import train_test_split
+            return train_test_split(self.X, self.y, train_size=self.train_size, shuffle=True,
+                                    random_state=self.random_state, stratify=self.y.iloc[:, 0])
+
         indices = np.arange(self.n_samples)
-
         if self.shuffle:
-            rng = np.random.default_rng(self.random_state)  # More robust random generator
-            indices = rng.permutation(indices)
-
-        train_size_int = int(self.train_size * self.n_samples)
-        train_indices = indices[:train_size_int]
-        test_indices = indices[train_size_int:]
-
-        X_train, X_test = self.X.iloc[train_indices], self.X.iloc[test_indices]
-        y_train, y_test = self.y.iloc[train_indices], self.y.iloc[test_indices]
-
-        return X_train, X_test, y_train, y_test
+            indices = np.random.default_rng(self.random_state).permutation(indices)
+        n_train = min(max(int(round(self.train_size * self.n_samples)), 1), self.n_samples - 1)
+        train_idx, test_idx = indices[:n_train], indices[n_train:]
+        return (self.X.iloc[train_idx], self.X.iloc[test_idx],
+                self.y.iloc[train_idx], self.y.iloc[test_idx])
 
     def __repr__(self):
-        return f"DataSplitter with {self.n_samples} samples, train_size={self.train_size}, shuffle={self.shuffle}"
+        return f"DataSplitter(n_samples={self.n_samples}, train_size={self.train_size}, shuffle={self.shuffle})"

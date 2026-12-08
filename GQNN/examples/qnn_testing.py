@@ -16,11 +16,7 @@ import numpy as np
 from sklearn.datasets import load_iris
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
-import warnings
-warnings.filterwarnings('ignore')
 
-# Import your QNN framework classes here
-# from quantum_nn_framework import *
 from GQNN.models.qnn import EarlyStopping, ModelCheckpoint, QuantumNeuralNetwork_Basic_CPU
 from GQNN.models.qnn import EncodingLayer, VariationalLayer, MeasurementLayer
 # ==================== DATA PREPARATION ====================
@@ -322,29 +318,13 @@ def example_7_save_load_model():
     print("\n2. Saving model...")
     qnn.save_model("trained_qnn.pkl", save_history=True)
 
-    # Load
+    # Load: the network comes back ready to predict, no manual reconstruction needed
     print("\n3. Loading model...")
-    loaded_data = QuantumNeuralNetwork_Basic_CPU.load_model("trained_qnn.pkl")
-
-    print(f"   Name: {loaded_data['name']}")
-    print(f"   Qubits: {loaded_data['n_qubits']}")
-    print(f"   Parameters: {loaded_data['parameters'].shape}")
-
-    # Reconstruct
-    print("\n4. Reconstructing model...")
-    qnn_new = QuantumNeuralNetwork_Basic_CPU(
-        n_qubits=loaded_data['n_qubits'],
-        name=loaded_data['name'],
-        shots=loaded_data['shots']
-    )
-    qnn_new.add(EncodingLayer(n_qubits=2, encoding_type='angle'))
-    qnn_new.add(VariationalLayer(n_qubits=2, n_layers=2, entanglement='linear'))
-    qnn_new.add(MeasurementLayer(n_qubits=2, observable='Z'))
-    qnn_new.build()
-    qnn_new.parameters = loaded_data['parameters']
+    qnn_new = QuantumNeuralNetwork_Basic_CPU.load_model("trained_qnn.pkl")
+    print(f"   Name: {qnn_new.name}, qubits: {qnn_new.n_qubits}, parameters: {qnn_new.parameters.shape}")
 
     new_acc = qnn_new.evaluate(X_test, y_test)
-    print(f"   Reconstructed accuracy: {new_acc:.4f}")
+    print(f"   Loaded model accuracy: {new_acc:.4f}")
     print(f"   Match: {np.isclose(original_acc, new_acc)}")
 
     return qnn_new

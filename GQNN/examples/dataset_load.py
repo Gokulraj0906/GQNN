@@ -1,30 +1,29 @@
-from GQNN.data.dataset import Data_Read
-from GQNN.models.data_split import DataSplitter
+"""Read, encode, scale and split the bundled Employee_Salary_Dataset.csv."""
+
+import os
+
 import numpy as np
 
-data_dir = 'D:\\Projects\\GQNN\\GQNN\\examples\\Employee_Salary_Dataset.csv'
+from GQNN.data.dataset import Data_Read
+from GQNN.models.data_split import DataSplitter
 
+data_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Employee_Salary_Dataset.csv")
 
-df = Data_Read.Read_csv(data_dir)  
-df_with_encoded_columns = Data_Read.convert_strings_to_numeric() 
-scaled_df = Data_Read.Scale_data(method='minmax')  
+df = Data_Read.Read_csv(data_path)                  # read + remove duplicates + fill gaps
+df = Data_Read.convert_strings_to_numeric()         # Gender -> Gender_Male (0/1)
+scaled_df = Data_Read.Scale_data(method="minmax")   # numeric columns -> [0, 1]
 
-print("\nScaled DataFrame (using Min-Max Scaling):")
+print("\nScaled DataFrame (Min-Max scaling):")
 print(scaled_df.head())
 
-x = scaled_df.drop('Gender_Male', axis=1)  
-y = scaled_df['Gender_Male'].astype(int)  
+x = scaled_df.drop(columns=["ID", "Gender_Male"])
+y = scaled_df["Gender_Male"].astype(int)
 
+x_train, x_test, y_train, y_test = DataSplitter(x, y, train_size=0.75, random_state=43).split()
 
-split = DataSplitter(x, y, train_size=0.75, shuffle=True, random_state=43)
-x_train, x_test, y_train, y_test = split.split()
+x_train, x_test = np.array(x_train), np.array(x_test)
+y_train, y_test = np.array(y_train).ravel(), np.array(y_test).ravel()
 
-x_train = np.array(x_train)  
-y_train = np.array(y_train)  
-x_test = np.array(x_test)    
-y_test = np.array(y_test)    
-
-num_qubits = x_train.shape[1]
-print(f"x_train shape: {x_train.shape}")
-print(f"x_train shape: {x_train.shape}")  
-print(f"y_train shape: {y_train.shape}")  
+print(f"x_train shape: {x_train.shape}, y_train shape: {y_train.shape}")
+print(f"x_test shape:  {x_test.shape}, y_test shape:  {y_test.shape}")
+print(f"Number of qubits needed: {x_train.shape[1]}")

@@ -1,2 +1,3 @@
-from GQNN.validation.validation import Validation
-__all__ = ["Validation"]
+from GQNN.validation.validation import Validation, evaluate_model
+
+__all__ = ["Validation", "evaluate_model"]

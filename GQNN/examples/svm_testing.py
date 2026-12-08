@@ -5,7 +5,7 @@ Demonstrates QSVC_CPU and QSVR_CPU on synthetic datasets
 
 from GQNN.models.qsvm import QSVC_CPU, QSVR_CPU
 from sklearn.datasets import make_classification, make_regression
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import MinMaxScaler, StandardScaler
 from sklearn.model_selection import train_test_split
 from sklearn.metrics import (
     accuracy_score, precision_score, recall_score, f1_score,
@@ -44,7 +44,7 @@ def test_qsvc():
     )
     
     # Standardize features
-    scaler = StandardScaler()
+    scaler = MinMaxScaler()  # quantum feature maps work best with features in [0, 1]
     X_train_scaled = scaler.fit_transform(X_train)
     X_test_scaled = scaler.transform(X_test)
     
@@ -55,7 +55,7 @@ def test_qsvc():
     
     # Initialize and train QSVC
     print("\n🔬 Initializing QSVC...")
-    qsvc_model = QSVC_CPU(num_qubits=2, feature_map_reps=2)
+    qsvc_model = QSVC_CPU(num_qubits=2, feature_map_reps=1)
     qsvc_model.fit(X_train_scaled, y_train, verbose=True)
     
     # Make predictions
@@ -124,7 +124,7 @@ def test_qsvr():
     )
     
     # Standardize features
-    scaler = StandardScaler()
+    scaler = MinMaxScaler()  # quantum feature maps work best with features in [0, 1]
     X_train_scaled = scaler.fit_transform(X_train)
     X_test_scaled = scaler.transform(X_test)
     
@@ -137,14 +137,17 @@ def test_qsvr():
     print("\n🔬 Initializing QSVR...")
     qsvr_model = QSVR_CPU(
         num_qubits=2,
-        feature_map_reps=2,
+        feature_map_reps=1,
         epsilon=0.1
     )
-    qsvr_model.fit(X_train_scaled, y_train, verbose=True)
+    # Scale the target too (SVR's epsilon and C assume values around +-1), then convert back
+    y_scaler = StandardScaler()
+    y_train_s = y_scaler.fit_transform(y_train.reshape(-1, 1)).ravel()
+    qsvr_model.fit(X_train_scaled, y_train_s, verbose=True)
     
-    # Make predictions
-    y_pred_train = qsvr_model.predict(X_train_scaled)
-    y_pred_test = qsvr_model.predict(X_test_scaled)
+    # Make predictions (in the original units)
+    y_pred_train = y_scaler.inverse_transform(qsvr_model.predict(X_train_scaled).reshape(-1, 1)).ravel()
+    y_pred_test = y_scaler.inverse_transform(qsvr_model.predict(X_test_scaled).reshape(-1, 1)).ravel()
     
     # Calculate metrics
     train_r2 = r2_score(y_train, y_pred_train)

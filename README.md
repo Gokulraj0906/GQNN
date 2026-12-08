@@ -19,288 +19,281 @@ GQNN is a pioneering Python library designed for research and experimentation wi
 ## Table of Contents
 
 1. [Introduction](#introduction)
-2. [Features](#features)
-3. [Installation](#installation)
-4. [Getting Started](#getting-started)
-5. [Use Cases](#use-cases)
-6. [Documentation](#documentation)
-7. [Requirements](#requirements)
-8. [Contribution](#contribution)
-9. [License](#license)
-10. [Acknowledgements](#acknowledgements)
-11. [Contact](#contact)
+2. [Installation](#installation)
+3. [Quick Start: a quantum model in 3 steps](#quick-start-a-quantum-model-in-3-steps)
+4. [Which algorithm should I use?](#which-algorithm-should-i-use)
+5. [Build an application in 5 steps](#build-an-application-in-5-steps)
+6. [Full control: the individual models](#full-control-the-individual-models)
+7. [Build your own QNN layer by layer](#build-your-own-qnn-layer-by-layer)
+8. [Data tools](#data-tools)
+9. [Tips for good results](#tips-for-good-results)
+10. [Documentation](#documentation)
+11. [Contribution](#contribution)
+12. [License](#license)
+13. [Contact](#contact)
 
 ---
 
 ## Introduction
 
-Quantum Neural Networks (QNNs) are an emerging field of study combining the principles of quantum mechanics with artificial intelligence. The **GQNN** package offers a platform to implement and study hybrid quantum-classical neural networks, aiming to bridge the gap between theoretical quantum algorithms and practical machine learning applications.
+Quantum Neural Networks (QNNs) combine quantum circuits with machine learning. **GQNN** lets you
+train them with the same few calls you already know from scikit-learn:
 
-This package allows you to:
+- `QuantumModel`: one class for every algorithm. It scales your data, fits the number of features
+  to the number of qubits, handles any label type and saves everything to one file.
+- Quantum SVMs, variational classifiers and regressors, and SamplerQNN/EstimatorQNN models, all built on Qiskit.
+- A Keras-style, layer-by-layer QNN builder with callbacks, early stopping and cross-validation.
+- Data helpers to read, clean, encode, scale, split and reduce (PCA, RFE) your datasets.
 
-- Experiment with QNN architectures.
-- Train models on classical or quantum data.
-- Explore quantum-enhanced learning algorithms.
-- Conduct research in Quantum Machine Learning.
-
----
-
-## Features
-
-- **Hybrid Neural Networks**: Combines classical and quantum layers seamlessly.
-- **Custom Quantum Circuits**: Design and implement your own quantum gates and circuits.
-- **Lightweight and Flexible**: Built with Python, NumPy, and scikit-learn for simplicity and extensibility.
-- **Scalable**: Easily scale models for larger qubit configurations or datasets.
-- **Research-Oriented**: Ideal for academic and experimental use in quantum machine learning.
+Every model follows the same recipe: **create, `fit`, `score`/`predict`, then save and load**.
 
 ---
 
 ## Installation
 
-### Prerequisites
-- Python 3.7 to 3.12 higher or lower version is not supported
-- Ensure pip is updated: `pip install --upgrade pip`
+Requires **Python 3.9 – 3.13**.
 
-### Installing GQNN
-#### From PyPI
 ```bash
+pip install --upgrade pip
 pip install GQNN
 ```
 
-#### From Source
+Optional extras:
+
+```bash
+pip install "GQNN[excel]"   # read .xlsx files
+pip install "GQNN[ibm]"     # run on IBM Quantum hardware (qiskit-ibm-runtime)
+pip install "GQNN[test]"    # run the test-suite
+```
+
+From source:
+
 ```bash
 git clone https://github.com/gokulraj0906/GQNN.git
 cd GQNN
-pip install .
+pip install -e ".[test]"
+pytest
 ```
 
 ---
 
-## Getting Started
-
-### Basic Example
-
-### Classification model
+## Quick Start: a quantum model in 3 steps
 
 ```python
-import matplotlib
-matplotlib.use("Agg")
-matplotlib.use("TkAgg")
-
-from sklearn.datasets import make_classification
+from sklearn.datasets import load_iris
 from sklearn.model_selection import train_test_split
-from sklearn.preprocessing import StandardScaler
+from GQNN import QuantumModel
 
-from GQNN.models.classification_model import (
-    QuantumClassifier_EstimatorQNN_CPU,
-    QuantumClassifier_SamplerQNN_CPU,
-    VariationalQuantumClassifier_CPU
-)
+X, y = load_iris(return_X_y=True)
+X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.3, random_state=0, stratify=y)
 
-# Data prep
-X, y = make_classification(
-    n_samples=200, n_features=2, n_informative=2,
-    n_redundant=0, n_clusters_per_class=1, random_state=42
-)
-X_train, X_test, y_train, y_test = train_test_split(
-    X, y, test_size=0.3, random_state=42
-)
-scaler = StandardScaler()
-X_train, X_test = scaler.fit_transform(X_train), scaler.transform(X_test)
-
-# Helper to run, evaluate, save, visualize
-def run_model(model, name):
-    print(f"\n🔹 Training {name}...")
-    model.fit(X_train, y_train, verbose=True)
-    acc = model.score(X_test, y_test)
-    print(f"{name} Accuracy: {acc:.4f}")
-    model.save_model(f"{name.lower()}.pkl")
-    model.print_model(f"{name.lower()}_circuit.png")
-
-# Run different models
-run_model(
-    QuantumClassifier_EstimatorQNN_CPU(num_qubits=2, batch_size=32, lr=0.001),
-    "EstimatorQNN"
-)
-
-run_model(
-    QuantumClassifier_SamplerQNN_CPU(num_inputs=2, output_shape=2, ansatz_reps=1, maxiter=50),
-    "SamplerQNN"
-)
-
-run_model(
-    VariationalQuantumClassifier_CPU(num_inputs=2, maxiter=30),
-    "VariationalQNN"
-)
+model = QuantumModel(max_qubits=4)        # 1. create: task and algorithm are chosen for you
+model.fit(X_train, y_train)               # 2. train
+print(model.evaluate(X_test, y_test))     # 3. evaluate -> {'accuracy': ..., 'precision': ..., ...}
 ```
 
-### Regression Example
+Then use it:
 
- ```python
-import matplotlib
-matplotlib.use("Agg")
+```python
+model.predict(X_test[:5])                 # predictions in your original labels
+model.save("iris_model.pkl")              # preprocessing + model in one file
+model = QuantumModel.load("iris_model.pkl")
+```
 
-from GQNN.models.regression_model import (
-    QuantumRegressor_EstimatorQNN_CPU,
-    QuantumRegressor_VQR_CPU
-)
-from sklearn.datasets import make_regression
-from sklearn.model_selection import train_test_split
-from sklearn.preprocessing import StandardScaler
+**Straight from a CSV file**, in one line:
 
-# Generate regression data
-X, y = make_regression(
-    n_samples=150,
-    n_features=3,
-    n_informative=3,
-    noise=3.0,
-    random_state=42,
-    bias=0.0
-)
+```python
+from GQNN import train_from_csv
 
-X_train, X_test, y_train, y_test = train_test_split(
-    X, y, test_size=0.2, random_state=42
-)
+model, metrics = train_from_csv("flowers.csv", target="species", drop_columns=["id"])
+model.predict(new_rows_dataframe)
+```
 
-# Scaling
-scaler_X = StandardScaler()
-scaler_y = StandardScaler()
-X_train_scaled = scaler_X.fit_transform(X_train)
-X_test_scaled = scaler_X.transform(X_test)
-y_train_scaled = scaler_y.fit_transform(y_train.reshape(-1, 1)).flatten()
-y_test_scaled = scaler_y.transform(y_test.reshape(-1, 1)).flatten()
+Put the column to predict in `target`, and list columns that carry no information (such as row IDs) in `drop_columns`.
 
-# Helper
-def run_regressor(model, name):
-    print(f"\n🔹 Training {name}...")
-    model.fit(X_train_scaled, y_train_scaled, verbose=True)
-    r2_train = model.score(X_train_scaled, y_train_scaled)
-    r2_test = model.score(X_test_scaled, y_test_scaled)
-    print(f"{name} R² Train: {r2_train:.4f}, R² Test: {r2_test:.4f}")
-    model.save_model(f"{name.lower()}.pkl")
-    model.print_model(f"{name.lower()}_circuit.png")
+`QuantumModel` takes care of the fiddly parts:
 
-# Run models
-run_regressor(
-    QuantumRegressor_EstimatorQNN_CPU(num_qubits=3, maxiter=100),
-    "EstimatorQNN_Regressor"
-)
-
-run_regressor(
-    QuantumRegressor_VQR_CPU(num_qubits=3, maxiter=100),
-    "VariationalQNN_Regressor"
-)
- ```
-
- ### QSVM Example (Classification + Regression)
-
- ```python
-"""
-Comprehensive QSVM Testing: Classification and Regression
-"""
-
-from GQNN.models.qsvm import QSVC_CPU, QSVR_CPU
-from sklearn.datasets import make_classification, make_regression
-from sklearn.preprocessing import StandardScaler
-from sklearn.model_selection import train_test_split
-from sklearn.metrics import (
-    accuracy_score, confusion_matrix, r2_score,
-    mean_squared_error, mean_absolute_error
-)
-import numpy as np
-
-def run_qsvc():
-    X, y = make_classification(
-        n_samples=80, n_features=2, n_informative=2,
-        n_redundant=0, random_state=42
-    )
-    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.3, random_state=42)
-    scaler = StandardScaler()
-    X_train_scaled, X_test_scaled = scaler.fit_transform(X_train), scaler.transform(X_test)
-
-    model = QSVC_CPU(num_qubits=2, feature_map_reps=2)
-    model.fit(X_train_scaled, y_train, verbose=True)
-    y_pred = model.predict(X_test_scaled)
-
-    acc = accuracy_score(y_test, y_pred)
-    cm = confusion_matrix(y_test, y_pred)
-    print(f"\nQSVC Accuracy: {acc:.4f}")
-    print("Confusion Matrix:\n", cm)
-    model.save_model("qsvc_model.pkl")
-    model.print_model("qsvc_circuit.png")
-
-def run_qsvr():
-    X, y = make_regression(n_samples=80, n_features=2, noise=10.0, random_state=42)
-    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.3, random_state=42)
-    scaler = StandardScaler()
-    X_train_scaled, X_test_scaled = scaler.fit_transform(X_train), scaler.transform(X_test)
-
-    model = QSVR_CPU(num_qubits=2, feature_map_reps=2, epsilon=0.1)
-    model.fit(X_train_scaled, y_train, verbose=True)
-    y_pred = model.predict(X_test_scaled)
-
-    r2 = r2_score(y_test, y_pred)
-    mse, mae = mean_squared_error(y_test, y_pred), mean_absolute_error(y_test, y_pred)
-    print(f"\nQSVR R²: {r2:.4f}, MSE: {mse:.4f}, MAE: {mae:.4f}")
-    model.save_model("qsvr_model.pkl")
-    model.print_model("qsvr_circuit.png")
-
-if __name__ == "__main__":
-    run_qsvc()
-    run_qsvr()
- ```
-
-### Advanced Usage
-For more advanced configurations, such as custom quantum gates or layers, refer to the [Documentation](#documentation).
+| You give it | It does |
+|---|---|
+| A NumPy array, list or pandas DataFrame (text columns allowed) | One-hot encodes text and scales features to the range the quantum encoding works best with |
+| More features than `max_qubits` | Compresses them with PCA and reports how much variance is kept |
+| Labels such as `"spam"/"ham"` or `-1/1` | Maps them internally and returns predictions in the same labels |
+| Regression targets in any units | Scales them for the circuit and converts predictions back |
 
 ---
 
-## Use Cases
+## Which algorithm should I use?
 
-GQNN can be used for:
-1. **Research and Development**: Experiment with quantum-enhanced machine learning algorithms.
-2. **Education**: Learn and teach quantum computing principles via QNNs.
-3. **Prototyping**: Develop proof-of-concept models for quantum computing applications.
-4. **Hybrid Systems**: Integrate classical and quantum systems for real-world data processing.
+```python
+from GQNN import QuantumModel
+QuantumModel.algorithms()      # lists every algorithm with a one-line description
+```
+
+| Task | `algorithm=` | When to use it |
+|---|---|---|
+| classification | `"qsvc"` *(default)* | Quantum-kernel SVM. Trains in one step and gives the most reliable results. Best for up to a few hundred samples. |
+| classification | `"vqc"` | Variational quantum classifier. Handles multiple classes and larger datasets. |
+| classification | `"sampler_qnn"` | SamplerQNN classifier, multi-class. |
+| classification | `"estimator_qnn"` | EstimatorQNN trained with PyTorch, 2 classes only. |
+| classification | `"qnn"` | GQNN's own layer-based QNN, 2 classes only. |
+| regression | `"qsvr"` *(default)* | Quantum-kernel SVR. Trains in one step, most reliable. |
+| regression | `"vqr"` | Variational quantum regressor. |
+| regression | `"estimator_qnn"` | EstimatorQNN regressor. |
+
+```python
+model = QuantumModel(task="classification", algorithm="vqc", max_qubits=4, iterations=100)
+```
+
+With `algorithm="auto"`, datasets of more than 1,000 samples switch to `vqc`/`vqr`, because a
+kernel's cost grows with the square of the number of samples.
+
+Variational circuits (every algorithm except `qsvc`/`qsvr`) can get stuck in a poor local minimum
+depending on their random starting point. `QuantumModel` therefore trains them `restarts=3` times from
+different seeds and keeps the run with the lowest training loss. This makes results much more reliable
+(VQC on iris: 0.38 → 0.82 accuracy) at roughly 3x the training time. Pass `restarts=1` for speed.
+The same `seed` always gives the same model.
+
+---
+
+## Build an application in 5 steps
+
+**1. Load and clean your data**
+
+```python
+from GQNN.data.dataset import Data_Read
+df = Data_Read.Read_csv("customers.csv")            # removes duplicate rows, fills gaps
+```
+
+**2. Choose the target column and split**
+
+```python
+from GQNN.models import DataSplitter
+X, y = df.drop(columns=["churn"]), df["churn"]
+X_train, X_test, y_train, y_test = DataSplitter(X, y, train_size=0.8, random_state=42, stratify=True).split()
+```
+
+**3. Train and check**
+
+```python
+from GQNN import QuantumModel
+model = QuantumModel(max_qubits=4).fit(X_train, y_train)
+print(model.evaluate(X_test, y_test))
+print(model.summary())
+```
+
+**4. Save**
+
+```python
+model.save("churn_model.pkl")
+```
+
+**5. Use it in your app** (a script, notebook, Flask/FastAPI endpoint and so on)
+
+```python
+import pandas as pd
+from GQNN import QuantumModel
+
+model = QuantumModel.load("churn_model.pkl")       # load once at startup
+
+def predict_churn(customer: dict):
+    return model.predict(pd.DataFrame([customer]))[0]
+```
+
+> Only load model files you trust: they are Python pickles.
+
+---
+
+## Full control: the individual models
+
+All models share the same methods: `fit`, `predict`, `score`, `save_model`, `load_model`,
+`print_model` (saves a circuit diagram). They accept NumPy arrays, lists or pandas objects and labels of any type.
+The number of features must equal the number of qubits.
+
+```python
+from GQNN.models import QSVC_CPU, VariationalQuantumClassifier_CPU, QuantumRegressor_VQR_CPU
+
+clf = QSVC_CPU(num_qubits=2).fit(X_train, y_train)
+print("accuracy:", clf.score(X_test, y_test))
+clf.save_model("qsvc.pkl")
+clf = QSVC_CPU.load_model("qsvc.pkl")
+
+vqc = VariationalQuantumClassifier_CPU(num_inputs=2, maxiter=50)
+vqc.fit(X_train, y_train, plot=True)        # plot=True saves the training curve as a PNG
+
+reg = QuantumRegressor_VQR_CPU(num_qubits=2, maxiter=50)
+reg.fit(X_train_scaled, y_train_scaled)     # scale y to about [-1, 1] for raw regressors
+print("R2:", reg.score(X_test_scaled, y_test_scaled))
+```
+
+| Module | Classes |
+|---|---|
+| `GQNN.models.qsvm` | `QSVC_CPU`, `QSVR_CPU` |
+| `GQNN.models.classification_model` | `VariationalQuantumClassifier_CPU`, `QuantumClassifier_SamplerQNN_CPU`, `QuantumClassifier_EstimatorQNN_CPU` |
+| `GQNN.models.regression_model` | `QuantumRegressor_VQR_CPU`, `QuantumRegressor_EstimatorQNN_CPU` |
+| `GQNN.models.qnn` | `QuantumNeuralNetwork_Basic_CPU`, `EncodingLayer`, `VariationalLayer`, `MeasurementLayer`, `EarlyStopping`, `ModelCheckpoint` |
+
+Runnable examples: [`GQNN/examples`](GQNN/examples). Start with `quickstart.py`.
+
+---
+
+## Build your own QNN layer by layer
+
+```python
+from GQNN.models.qnn import (QuantumNeuralNetwork_Basic_CPU, EncodingLayer,
+                             VariationalLayer, MeasurementLayer, EarlyStopping)
+
+qnn = QuantumNeuralNetwork_Basic_CPU(n_qubits=2, shots=None)     # shots=None -> exact, deterministic
+qnn.add(EncodingLayer(2, encoding_type="angle"))                 # angle | amplitude | basis | iqp
+qnn.add(VariationalLayer(2, n_layers=2, entanglement="linear"))  # linear | full | circular | sca | none
+qnn.add(MeasurementLayer(2, observable="Z"))
+qnn.compile(loss="mse", regularization={"l2": 0.001})           # mse | cross_entropy | hinge
+qnn.summary()
+
+qnn.fit(X_train, y_train, epochs=30, callbacks=[EarlyStopping(patience=5)], plot=True)
+print("accuracy:", qnn.evaluate(X_test, y_test))
+qnn.save_model("my_qnn.pkl")
+qnn = QuantumNeuralNetwork_Basic_CPU.load_model("my_qnn.pkl")   # ready to predict
+```
+
+---
+
+## Data tools
+
+```python
+from GQNN.data.dataset import Data_Read
+from GQNN.data.pca import PCA
+from GQNN.data.rfe import FeatureSelector
+from GQNN.validation import evaluate_model
+
+df = Data_Read.Read_csv("data.csv")                    # also Read_excel, Read_json, Read_sql
+df = Data_Read.convert_strings_to_numeric()            # one-hot encode text columns
+df = Data_Read.Scale_data(method="minmax")             # minmax | zscale | robust
+X_small = PCA(n_components=4).fit_transform(X)         # fewer features -> fewer qubits
+
+from sklearn.ensemble import RandomForestClassifier
+X_best = FeatureSelector(RandomForestClassifier(), task="classification").fit_transform(X_df, y)
+
+evaluate_model(any_trained_model, X_test, y_test)      # accuracy/precision/recall/f1 or r2/mse/rmse/mae
+```
+
+---
+
+## Tips for good results
+
+- **Start with `QuantumModel()`.** It picks sensible defaults. Switch algorithms only when you need to.
+- **Keep the qubit count small (2–6).** Simulation cost doubles with every extra qubit; use `max_qubits` or PCA.
+- **Keep kernel models (QSVC/QSVR) to at most a few hundred training samples.** Their cost grows with n².
+- **Scale your data** when you use the individual models directly: features to [0, 1] for QSVC/QSVR/VQC/VQR (wider ranges make the quantum kernel lose information), [0, π] for the layer-based QNN's angle encoding, and regression targets to about [-1, 1]. For QSVC/QSVR, `feature_map_reps=1` usually scores best.
+- **Use a fixed `seed`** (all models accept one) for reproducible experiments.
+- To see training details, pass `verbose=True` (the default), or `plot=True` to save training curves.
 
 ---
 
 ## Documentation
 
-Comprehensive documentation is available to help you get started with GQNN, including tutorials, API references, and implementation guides.
-
 - **Documentation**: [GQNN Documentation](https://www.gokulraj.tech/GQNN/docs)
-- **Examples**: [Examples Folder](https://www.gokulraj.tech/GQNN/examples)
-
----
-
-## Requirements
-
-The following dependencies are required to use GQNN:
-
-- Python >= 3.7
-- NumPy
-- Pandas
-- scikit-learn
-- Qiskit
-- Qiskit-machine-learning
-- Qiskit_ibm_runtime
-- matplotlib
-- ipython
-- pylatexenc
-
-### For Linux Users
-```bash
-pip install GQNN[linux]
-```
-
-Optional:
-- Quantum simulation tools (e.g., Qiskit or Cirq) for advanced quantum operations.
-
-Install required dependencies using:
-```bash
-pip install GQNN
-```
+- **Examples**: [`GQNN/examples`](GQNN/examples)
+- **Changelog**: [CHANGELOG.md](CHANGELOG.md)
 
 ---
 
