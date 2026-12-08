@@ -1,7 +1,7 @@
 # 🧠 GQNN – Changelog  
 _All notable changes to this project will be documented in this file._
 
-## [1.7.0] - Unreleased
+## [1.7.0] - Latest
 A stability release: every model now installs, trains, saves and loads reliably on current
 Qiskit (1.x and 2.x), gives the same result for the same seed, and is easier to use.
 
